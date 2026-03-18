@@ -1,6 +1,10 @@
+import { ShieldCheckIcon } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import type { BuddySettings } from "@/lib/types";
 
 export function SettingsForm({
@@ -15,15 +19,16 @@ export function SettingsForm({
   saving?: boolean;
 }) {
   return (
-    <div className="space-y-4 rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/90 p-5 shadow-sm">
-      <div>
-        <h2 className="text-lg font-semibold text-slate-900">Buddy Settings</h2>
-        <p className="mt-1 text-sm text-slate-500">
-          BYO OpenAI key for local extension use only.
-        </p>
-      </div>
-      <div className="grid gap-2">
-        <Label htmlFor="api-key">OpenAI API key</Label>
+    <div className="space-y-5">
+      <Alert className="border-primary/15 bg-primary/5">
+        <ShieldCheckIcon className="size-3.5 text-primary" />
+        <AlertDescription className="text-xs">
+          Your API key stays in extension storage on this machine.
+        </AlertDescription>
+      </Alert>
+
+      <div className="grid gap-1.5">
+        <Label htmlFor="api-key" className="text-xs">OpenAI API key</Label>
         <Input
           id="api-key"
           type="password"
@@ -34,8 +39,9 @@ export function SettingsForm({
           placeholder="sk-..."
         />
       </div>
-      <div className="grid gap-2">
-        <Label htmlFor="model-id">Model</Label>
+
+      <div className="grid gap-1.5">
+        <Label htmlFor="model-id" className="text-xs">Model</Label>
         <Input
           id="model-id"
           value={settings.defaultModel}
@@ -44,17 +50,28 @@ export function SettingsForm({
           }
         />
       </div>
-      <label className="flex items-center gap-3 rounded-2xl bg-[rgba(15,23,42,0.04)] px-3 py-2 text-sm text-slate-700">
-        <input
-          type="checkbox"
+
+      <Separator />
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="space-y-0.5">
+          <Label htmlFor="debug-mode" className="text-xs font-medium">
+            Debug traces
+          </Label>
+          <p className="text-[11px] text-muted-foreground">
+            Keep raw tool requests and responses.
+          </p>
+        </div>
+        <Switch
+          id="debug-mode"
           checked={settings.debugMode}
-          onChange={(event) =>
-            onChange({ ...settings, debugMode: event.target.checked })
+          onCheckedChange={(checked) =>
+            onChange({ ...settings, debugMode: checked })
           }
         />
-        Enable local debug traces
-      </label>
-      <Button onClick={onSave} disabled={saving} type="button">
+      </div>
+
+      <Button onClick={onSave} disabled={saving} type="button" className="w-full">
         {saving ? "Saving..." : "Save settings"}
       </Button>
     </div>

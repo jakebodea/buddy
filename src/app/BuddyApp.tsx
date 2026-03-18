@@ -1,22 +1,47 @@
 import { useChat } from "@ai-sdk/react";
 import { type UIMessage } from "ai";
-import { BotIcon, BugIcon, MonitorSmartphoneIcon, XIcon } from "lucide-react";
-import { startTransition, useEffect, useState } from "react";
+import {
+  BotIcon,
+  BugIcon,
+  SquarePenIcon,
+  RefreshCcwIcon,
+  SettingsIcon,
+  SparklesIcon,
+  WrenchIcon,
+} from "lucide-react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import {
   Conversation,
   ConversationContent,
   ConversationEmptyState,
+  ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
-import { PromptForm } from "@/components/ai-elements/prompt-form";
-import { PromptInput } from "@/components/ai-elements/prompt-input";
+import {
+  PromptInput,
+  PromptInputFooter,
+  PromptInputSubmit,
+  PromptInputTextarea,
+  PromptInputTools,
+} from "@/components/ai-elements/prompt-input";
 import { ChatMessage } from "@/components/chat-message";
 import { ManualToolPanel } from "@/components/manual-tool-panel";
 import { SettingsForm } from "@/components/settings-form";
 import { ToolTraceList } from "@/components/tool-trace-list";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { createBuddyTransport } from "@/lib/agent";
 import { BUDDY_MODEL_ID } from "@/lib/constants";
 import { getActiveTabInfo, getTabInfo, pageToolClient } from "@/lib/page-client";
@@ -38,27 +63,34 @@ type LoadedState = {
   session: TabSessionState | null;
 };
 
+function safeHostname(url: string | undefined) {
+  if (!url) return "Unknown page";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
 function LoadedBuddyApp({
   initialTabId,
   initialTabInfo,
   initialMessages,
   initialSettings,
   initialSession,
-  onClose,
 }: {
   initialTabId: number;
   initialTabInfo: ActiveTabInfo | null;
   initialMessages: UIMessage[];
   initialSettings: BuddySettings;
   initialSession: TabSessionState;
-  onClose?: () => void;
 }) {
   const [tabId, setTabId] = useState(initialTabId);
   const [tabInfo, setTabInfo] = useState<ActiveTabInfo | null>(initialTabInfo);
   const [settings, setSettings] = useState<BuddySettings>(initialSettings);
   const [session, setSession] = useState<TabSessionState>(initialSession);
-  const [draft, setDraft] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
+  const [activeSheet, setActiveSheet] = useState<"settings" | "debug" | "manual" | null>(null);
 
   const transport = createBuddyTransport({
     apiKey: settings.openAiApiKey,
@@ -66,7 +98,7 @@ function LoadedBuddyApp({
     tabId,
   });
 
-  const { messages, sendMessage, status, addToolApprovalResponse } = useChat({
+  const { messages, setMessages, sendMessage, status, addToolApprovalResponse } = useChat({
     messages: initialMessages as UIMessage[],
     transport: transport as never,
   });
@@ -80,19 +112,9 @@ function LoadedBuddyApp({
     });
   }, [messages, tabId]);
 
-  async function handleSubmit() {
-    if (!draft.trim() || !settings.openAiApiKey) {
-      return;
-    }
-
-    const nextDraft = draft;
-    setDraft("");
-    await sendMessage({ text: nextDraft });
-  }
-
-  async function handleRefreshContext() {
-    await pageToolClient.getPageContext(tabId);
-    setSession(await getTabSession(tabId));
+  async function handleSubmit(text: string) {
+    if (!text.trim() || !settings.openAiApiKey) return;
+    await sendMessage({ text });
   }
 
   async function handleRebindToActiveTab() {
@@ -102,164 +124,105 @@ function LoadedBuddyApp({
     setSession(await getTabSession(activeTab.id));
   }
 
+  const chatStatus = status === "ready" || status === "error" ? status : ("streaming" as const);
+  const isReady = status === "ready" || status === "error";
+
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(255,183,93,0.22),transparent_25%),radial-gradient(circle_at_bottom_right,rgba(83,177,255,0.2),transparent_32%),linear-gradient(180deg,#f8f4ed_0%,#eef4f8_100%)] px-4 py-4">
-      <div className="mx-auto flex h-[calc(100vh-2rem)] max-w-[1180px] flex-col rounded-[32px] border border-[rgba(255,255,255,0.6)] bg-[rgba(247,249,252,0.96)] shadow-[0_24px_80px_rgba(15,23,42,0.18)] backdrop-blur-xl">
-        <header className="flex items-center justify-between gap-3 border-b border-[rgba(15,23,42,0.08)] px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex size-11 items-center justify-center rounded-[20px] bg-[linear-gradient(135deg,#0f8bff,#16c6a5)] text-white">
-              <BotIcon className="size-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-semibold text-slate-900">Buddy</h1>
-                <Badge>{settings.defaultModel || BUDDY_MODEL_ID}</Badge>
-              </div>
-              <p className="flex items-center gap-1 text-xs text-slate-500">
-                <MonitorSmartphoneIcon className="size-3" />
-                Target tab: {tabInfo?.title || tabId}
-              </p>
-            </div>
+    <TooltipProvider delayDuration={200}>
+      <div className="flex h-full flex-col">
+        {/* ── Header ── */}
+        <header className="flex shrink-0 items-center gap-3 border-b px-4 py-2.5">
+          <div className="flex size-7 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+            <BotIcon className="size-3.5" />
           </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void handleRebindToActiveTab()}>
-              Rebind To Active Tab
-            </Button>
-            {onClose ? (
-              <Button variant="ghost" size="icon" onClick={onClose} type="button" aria-label="Close Buddy window">
-                <XIcon className="size-4" />
+          <div className="mr-auto flex items-center gap-2">
+            <h1 className="text-sm font-semibold">Buddy</h1>
+            <Badge variant="secondary" className="text-[10px] font-normal">
+              {safeHostname(tabInfo?.url)}
+            </Badge>
+          </div>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" onClick={() => { setMessages([]); void saveTabMessages(tabId, []); }}>
+                <SquarePenIcon className="size-3.5" />
               </Button>
-            ) : null}
-          </div>
-        </header>
+            </TooltipTrigger>
+            <TooltipContent>New conversation</TooltipContent>
+          </Tooltip>
 
-        <Tabs defaultValue="chat" className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center justify-between px-5 py-3">
-            <TabsList>
-              <TabsTrigger value="chat">Chat</TabsTrigger>
-              <TabsTrigger value="manual">Manual</TabsTrigger>
-              <TabsTrigger value="debug">Debug</TabsTrigger>
-              <TabsTrigger value="settings">Settings</TabsTrigger>
-            </TabsList>
-            <span className="text-xs text-slate-500">status: {status}</span>
-          </div>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" onClick={() => void handleRebindToActiveTab()}>
+                <RefreshCcwIcon className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Rebind to active tab</TooltipContent>
+          </Tooltip>
 
-          <TabsContent value="chat" className="grid min-h-0 flex-1 gap-3 px-4 pb-4 xl:grid-cols-[1fr_340px]">
-            <div className="flex min-h-0 flex-col">
-              <div className="min-h-0 flex-1 rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/70">
-                <Conversation className="h-full">
-                  <ScrollArea className="h-full">
-                    <ConversationContent>
-                      {messages.length === 0 ? (
-                        <ConversationEmptyState
-                          title="Start with the page you are on"
-                          description="Buddy reads the rendered DOM, labels important elements, and asks before click or fill actions."
-                        />
-                      ) : (
-                        messages.map((message) => (
-                          <ChatMessage
-                            key={message.id}
-                            message={message}
-                            onApprove={(approvalId) => {
-                              void addToolApprovalResponse({ id: approvalId, approved: true });
-                            }}
-                            onDeny={(approvalId) => {
-                              void addToolApprovalResponse({
-                                id: approvalId,
-                                approved: false,
-                                reason: "User denied this action.",
-                              });
-                            }}
-                          />
-                        ))
-                      )}
-                    </ConversationContent>
-                  </ScrollArea>
-                </Conversation>
-              </div>
-              <PromptForm
-                className="mt-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void handleSubmit();
-                }}
-              >
-                {!settings.openAiApiKey ? (
-                  <div className="rounded-2xl bg-[rgba(255,173,96,0.14)] p-3 text-sm text-amber-800">
-                    Add your OpenAI API key in the Settings tab before starting a chat.
-                  </div>
-                ) : null}
-                <PromptInput
-                  value={draft}
-                  onChange={setDraft}
-                  onSubmit={() => {
-                    void handleSubmit();
-                  }}
-                  disabled={status !== "ready" && status !== "error"}
-                />
-              </PromptForm>
-            </div>
-            <div className="min-h-0 rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/70">
-              <ScrollArea className="h-full">
-                <div className="space-y-4 p-4">
-                  <div className="rounded-[24px] border border-[rgba(15,23,42,0.08)] bg-white/90 p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-semibold text-slate-900">Quick Context</h2>
-                        <p className="mt-1 text-xs text-slate-500">
-                          Snapshot: {session.latestSnapshot?.snapshotId ?? "none"}
-                        </p>
-                      </div>
-                      <Button variant="outline" size="sm" onClick={() => void handleRefreshContext()}>
-                        Refresh Context
-                      </Button>
-                    </div>
-                  </div>
-                  <ToolTraceList traces={session.toolTraces.slice(0, 8)} />
-                </div>
-              </ScrollArea>
-            </div>
-          </TabsContent>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" onClick={() => setActiveSheet("manual")}>
+                <WrenchIcon className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Manual tools</TooltipContent>
+          </Tooltip>
 
-          <TabsContent value="manual" className="min-h-0 flex-1 px-4 pb-4">
-            <ScrollArea className="h-full rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/70">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" onClick={() => setActiveSheet("debug")}>
+                <BugIcon className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Debug traces</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" onClick={() => setActiveSheet("settings")}>
+                <SettingsIcon className="size-3.5" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Settings</TooltipContent>
+          </Tooltip>
+
+          {/* Sheets (rendered outside header buttons to avoid nesting conflicts) */}
+          <Sheet open={activeSheet === "manual"} onOpenChange={(open) => setActiveSheet(open ? "manual" : null)}>
+            <SheetContent side="right" className="w-full sm:max-w-md overflow-y-auto">
+              <SheetHeader>
+                <SheetTitle>Manual Tools</SheetTitle>
+                <SheetDescription>Execute tools directly without the AI agent.</SheetDescription>
+              </SheetHeader>
               <div className="p-4">
-                <ManualToolPanel
-                  tabId={tabId}
-                  session={session}
-                  onSessionChange={setSession}
-                />
+                <ManualToolPanel tabId={tabId} session={session} onSessionChange={setSession} compact />
               </div>
-            </ScrollArea>
-          </TabsContent>
+            </SheetContent>
+          </Sheet>
 
-          <TabsContent value="debug" className="min-h-0 flex-1 px-4 pb-4">
-            <ScrollArea className="h-full rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/70">
-              <div className="space-y-4 p-4">
-                <div className="flex items-center justify-between gap-3 rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/90 p-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <BugIcon className="size-4 text-slate-600" />
-                      <h2 className="text-sm font-semibold text-slate-900">Latest snapshot</h2>
-                    </div>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {session.latestSnapshot
-                        ? `${session.latestSnapshot.title} · ${session.latestSnapshot.snapshotId}`
-                        : "No page context captured yet."}
-                    </p>
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => void handleRefreshContext()}>
-                    Refresh Context
-                  </Button>
-                </div>
+          <Sheet open={activeSheet === "debug"} onOpenChange={(open) => setActiveSheet(open ? "debug" : null)}>
+            <SheetContent side="right" className="w-full sm:max-w-md overflow-y-auto">
+              <SheetHeader>
+                <SheetTitle>Debug Traces</SheetTitle>
+                <SheetDescription>
+                  {session.latestSnapshot
+                    ? `Snapshot: ${session.latestSnapshot.snapshotId.slice(0, 8)}...`
+                    : "No snapshot captured yet."}
+                </SheetDescription>
+              </SheetHeader>
+              <div className="p-4">
                 <ToolTraceList traces={session.toolTraces} />
               </div>
-            </ScrollArea>
-          </TabsContent>
+            </SheetContent>
+          </Sheet>
 
-          <TabsContent value="settings" className="min-h-0 flex-1 px-4 pb-4">
-            <ScrollArea className="h-full rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/70">
-              <div className="max-w-2xl p-4">
+          <Sheet open={activeSheet === "settings"} onOpenChange={(open) => setActiveSheet(open ? "settings" : null)}>
+            <SheetContent side="right" className="w-full sm:max-w-sm overflow-y-auto">
+              <SheetHeader>
+                <SheetTitle>Settings</SheetTitle>
+                <SheetDescription>Configure your API key and model preferences.</SheetDescription>
+              </SheetHeader>
+              <div className="p-4">
                 <SettingsForm
                   settings={settings}
                   onChange={setSettings}
@@ -274,11 +237,73 @@ function LoadedBuddyApp({
                   }}
                 />
               </div>
-            </ScrollArea>
-          </TabsContent>
-        </Tabs>
+            </SheetContent>
+          </Sheet>
+        </header>
+
+        {/* ── API Key Warning ── */}
+        {!settings.openAiApiKey && (
+          <div className="flex items-center gap-2 border-b bg-amber-50 px-4 py-2 text-xs text-amber-800">
+            <SparklesIcon className="size-3.5 shrink-0" />
+            <span>Add your OpenAI API key in <button className="underline font-medium" onClick={() => setActiveSheet("settings")} type="button">Settings</button> to start chatting.</span>
+          </div>
+        )}
+
+        {/* ── Chat Area ── */}
+        <Conversation className="min-h-0 flex-1">
+          <ConversationContent className="gap-6 px-4 py-6">
+            {messages.length === 0 ? (
+              <ConversationEmptyState
+                icon={<BotIcon className="size-5" />}
+                title="What can I help with?"
+                description="I can read this page, highlight elements, click buttons, and fill forms — all with your approval."
+              />
+            ) : (
+              messages.map((message) => (
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                  onApprove={(approvalId) => {
+                    void addToolApprovalResponse({ id: approvalId, approved: true });
+                  }}
+                  onDeny={(approvalId) => {
+                    void addToolApprovalResponse({
+                      id: approvalId,
+                      approved: false,
+                      reason: "User denied this action.",
+                    });
+                  }}
+                />
+              ))
+            )}
+          </ConversationContent>
+          <ConversationScrollButton />
+        </Conversation>
+
+        {/* ── Input Area ── */}
+        <div className="shrink-0 border-t bg-background px-3 py-3">
+          <PromptInput
+            onSubmit={({ text }) => {
+              void handleSubmit(text);
+            }}
+          >
+            <PromptInputTextarea
+              placeholder="Ask Buddy about this page..."
+              disabled={!isReady}
+              className="min-h-10 max-h-32"
+            />
+            <PromptInputFooter>
+              <PromptInputTools>
+                <span className="text-[11px] text-muted-foreground">
+                  Actions require approval
+                </span>
+              </PromptInputTools>
+              <PromptInputSubmit status={chatStatus} />
+            </PromptInputFooter>
+          </PromptInput>
+        </div>
       </div>
-    </div>
+    </TooltipProvider>
   );
 }
 
@@ -322,8 +347,11 @@ export function BuddyApp({
 
   if (!state.ready || !state.tabId || !state.settings || !state.session) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-slate-700">
-        Loading Buddy...
+      <div className="flex h-full items-center justify-center">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div className="size-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
+          Loading...
+        </div>
       </div>
     );
   }
@@ -335,7 +363,6 @@ export function BuddyApp({
       initialMessages={state.messages}
       initialSettings={state.settings}
       initialSession={state.session}
-      onClose={onClose}
     />
   );
 }

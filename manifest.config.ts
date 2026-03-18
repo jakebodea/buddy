@@ -20,6 +20,6 @@ export default defineManifest({
     type: "module",
   },
   options_page: "src/entrypoints/dev/index.html",
-  permissions: ["activeTab", "storage"],
+  permissions: ["activeTab", "storage", "scripting"],
   host_permissions: ["<all_urls>"],
 });

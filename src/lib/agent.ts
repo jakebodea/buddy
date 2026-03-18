@@ -76,7 +76,7 @@ export function createBuddyTransport({ apiKey, modelId, tabId }: AgentOptions) {
           snapshotId: z.string(),
           elementId: z.string(),
         }),
-        needsApproval: async () => true,
+        // needsApproval: async () => true,
         execute: async (input: ClickElementInput) => {
           const result = await pageToolClient.clickElement(tabId, input);
           if (result.ok) {
@@ -93,7 +93,7 @@ export function createBuddyTransport({ apiKey, modelId, tabId }: AgentOptions) {
           elementId: z.string(),
           value: z.string(),
         }),
-        needsApproval: async () => true,
+        // needsApproval: async () => true,
         execute: async (input: FillFormFieldInput) => {
           const result = await pageToolClient.fillFormField(tabId, input);
           if (result.ok) {

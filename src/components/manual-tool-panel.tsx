@@ -1,9 +1,7 @@
-import { CrosshairIcon, EyeIcon, MousePointerClickIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type JSX } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { pageToolClient } from "@/lib/page-client";
 import { getTabSession } from "@/lib/storage";
 import { formatJson } from "@/lib/utils";
@@ -19,175 +17,138 @@ export function ManualToolPanel({
   session: TabSessionState | null;
   compact?: boolean;
   onSessionChange?: (session: TabSessionState) => void;
-}) {
+}): JSX.Element {
   const [snapshotResult, setSnapshotResult] = useState<GetPageContextResult | null>(null);
   const [elementId, setElementId] = useState("");
   const [fillValue, setFillValue] = useState("");
   const [helperMessage, setHelperMessage] = useState("Click here to continue");
   const [lastResult, setLastResult] = useState<unknown>(null);
-  const currentSnapshot = session?.latestSnapshot ?? snapshotResult?.output ?? null;
+
+  const snapshotId = session?.latestSnapshot?.snapshotId ?? snapshotResult?.output?.snapshotId ?? null;
 
   async function syncSession() {
-    const nextSession = await getTabSession(tabId);
-    onSessionChange?.(nextSession);
-    return nextSession;
+    const next = await getTabSession(tabId);
+    onSessionChange?.(next);
   }
 
-  async function runTool<T>(runner: () => Promise<T>) {
+  async function exec(fn: () => Promise<unknown>) {
     try {
-      const result = await runner();
-      setLastResult(result);
-      await syncSession();
-      return result;
-    } catch (error) {
-      const failure = {
-        ok: false,
-        error: error instanceof Error ? error.message : "Unknown Buddy tool error.",
-      };
-      setLastResult(failure);
-      await syncSession();
-      return failure as T;
+      setLastResult(await fn());
+    } catch (err) {
+      setLastResult({ ok: false, error: err instanceof Error ? err.message : "Unknown error" });
     }
+    await syncSession();
   }
-
-  const cardClassName = compact
-    ? "rounded-[24px] border border-[rgba(15,23,42,0.08)] bg-white/90 p-4 shadow-sm"
-    : "rounded-[30px] border border-[rgba(15,23,42,0.08)] bg-white/90 p-5 shadow-sm";
 
   return (
-    <div className="space-y-4">
-      <div className={cardClassName}>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-base font-semibold text-slate-900">Manual Tools</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              Same tool path as the AI agent, but invoked directly.
-            </p>
-          </div>
+    <div className="space-y-5">
+      <Section title="Page Context">
+        <div className="flex items-center justify-between">
+          {snapshotId ? (
+            <code className="rounded bg-muted px-1.5 py-0.5 text-[10px]">{snapshotId.slice(0, 12)}...</code>
+          ) : (
+            <span className="text-xs text-muted-foreground">No snapshot</span>
+          )}
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              void runTool(async () => {
-                const result = await pageToolClient.getPageContext(tabId);
-                setSnapshotResult(result);
-                return result;
-              })
-            }
+            onClick={() => void exec(async () => {
+              const r = await pageToolClient.getPageContext(tabId);
+              setSnapshotResult(r);
+              return r;
+            })}
           >
-            <EyeIcon className="mr-2 size-4" />
-            Get Page Context
+            Capture
           </Button>
         </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Latest snapshot: {currentSnapshot?.snapshotId ?? "none"}
-        </p>
-      </div>
+      </Section>
 
-      <div className={cardClassName}>
-        <div className="flex items-center gap-2">
-          <CrosshairIcon className="size-4 text-sky-700" />
-          <h3 className="text-sm font-semibold text-slate-900">Highlight Element</h3>
-        </div>
-        <div className="mt-3 grid gap-2">
-          <Label htmlFor="manual-element-id">Element ID</Label>
+      <Section title="Element ID">
+        <Input
+          value={elementId}
+          onChange={(e) => setElementId(e.target.value)}
+          placeholder="e25"
+        />
+      </Section>
+
+      <Section title="Highlight">
+        <div className="grid gap-1.5">
+          <Label className="text-xs">Message</Label>
           <Input
-            id="manual-element-id"
-            value={elementId}
-            onChange={(event) => setElementId(event.target.value)}
-            placeholder="e25"
-          />
-        </div>
-        <div className="mt-3 grid gap-2">
-          <Label htmlFor="manual-helper-message">Helper message</Label>
-          <Input
-            id="manual-helper-message"
             value={helperMessage}
-            onChange={(event) => setHelperMessage(event.target.value)}
+            onChange={(e) => setHelperMessage(e.target.value)}
           />
         </div>
         <Button
-          className="mt-4"
           variant="outline"
-          onClick={() =>
-            void runTool(async () => {
-              if (!currentSnapshot) return null;
-              return pageToolClient.highlightElement(tabId, {
-                snapshotId: currentSnapshot.snapshotId,
-                elementId,
-                message: helperMessage,
-              });
-            })
-          }
+          size="sm"
+          className="w-full"
+          onClick={() => void exec(async () => {
+            if (!snapshotId) return null;
+            return pageToolClient.highlightElement(tabId, {
+              snapshotId, elementId, message: helperMessage,
+            });
+          })}
         >
-          Highlight
+          Highlight element
         </Button>
-      </div>
+      </Section>
 
-      <div className={cardClassName}>
-        <div className="flex items-center gap-2">
-          <MousePointerClickIcon className="size-4 text-sky-700" />
-          <h3 className="text-sm font-semibold text-slate-900">Click Element</h3>
-        </div>
+      <Section title="Page Actions">
         <Button
-          className="mt-4"
-          onClick={() =>
-            void runTool(async () => {
-              if (!currentSnapshot) return null;
-              return pageToolClient.clickElement(tabId, {
-                snapshotId: currentSnapshot.snapshotId,
-                elementId,
-              });
-            })
-          }
+          size="sm"
+          className="w-full"
+          onClick={() => void exec(async () => {
+            if (!snapshotId) return null;
+            return pageToolClient.clickElement(tabId, { snapshotId, elementId });
+          })}
         >
           Click {elementId || "element"}
         </Button>
-      </div>
-
-      <div className={cardClassName}>
-        <h3 className="text-sm font-semibold text-slate-900">Fill Form Field</h3>
-        <div className="mt-3 grid gap-2">
-          <Label htmlFor="manual-fill-value">Value</Label>
+        <div className="grid gap-1.5">
+          <Label className="text-xs">Fill value</Label>
           <Input
-            id="manual-fill-value"
             value={fillValue}
-            onChange={(event) => setFillValue(event.target.value)}
+            onChange={(e) => setFillValue(e.target.value)}
             placeholder="jane@example.com"
           />
         </div>
         <Button
-          className="mt-4"
-          onClick={() =>
-            void runTool(async () => {
-              if (!currentSnapshot) return null;
-              return pageToolClient.fillFormField(tabId, {
-                snapshotId: currentSnapshot.snapshotId,
-                elementId,
-                value: fillValue,
-              });
-            })
-          }
+          size="sm"
+          className="w-full"
+          onClick={() => void exec(async () => {
+            if (!snapshotId) return null;
+            return pageToolClient.fillFormField(tabId, { snapshotId, elementId, value: fillValue });
+          })}
         >
           Fill {elementId || "field"}
         </Button>
-      </div>
+      </Section>
 
-      <div className={cardClassName}>
-        <h3 className="text-sm font-semibold text-slate-900">Snapshot Viewer</h3>
-        <ScrollArea className={compact ? "mt-3 h-48 rounded-[20px] bg-[rgba(15,23,42,0.04)] p-3" : "mt-4 h-[320px] rounded-[24px] bg-[rgba(15,23,42,0.04)] p-4"}>
-          <pre className="whitespace-pre-wrap text-sm leading-6 text-slate-800">
-            {snapshotResult?.output?.markdownLikeView || "No snapshot captured yet."}
+      {snapshotResult?.output?.markdownLikeView ? (
+        <Section title="Snapshot Preview">
+          <div className="max-h-48 overflow-auto rounded-md border bg-muted/30 p-2">
+            <pre className="whitespace-pre-wrap text-[11px] leading-5">{snapshotResult.output.markdownLikeView}</pre>
+          </div>
+        </Section>
+      ) : null}
+
+      {lastResult ? (
+        <Section title="Last Result">
+          <pre className="max-h-40 overflow-auto rounded-md bg-foreground/5 p-2 text-[11px]">
+            {formatJson(lastResult)}
           </pre>
-        </ScrollArea>
-      </div>
+        </Section>
+      ) : null}
+    </div>
+  );
+}
 
-      <div className={cardClassName}>
-        <h3 className="text-sm font-semibold text-slate-900">Raw Result</h3>
-        <pre className="mt-3 overflow-x-auto rounded-[20px] bg-slate-950 p-3 text-xs text-slate-100">
-          {formatJson(lastResult)}
-        </pre>
-      </div>
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-3">
+      <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
+      {children}
     </div>
   );
 }

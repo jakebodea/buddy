@@ -33,8 +33,19 @@ const state =
     snapshots: new Map(),
   });
 
+let activeHighlightRaf = 0;
+
 function clearHighlightLayer() {
+  cancelAnimationFrame(activeHighlightRaf);
   document.getElementById(BUDDY_HIGHLIGHT_ID)?.remove();
+}
+
+function fadeOutHighlightLayer() {
+  cancelAnimationFrame(activeHighlightRaf);
+  const layer = document.getElementById(BUDDY_HIGHLIGHT_ID);
+  if (!layer) return;
+  layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, easing: "ease-out" })
+    .addEventListener("finish", () => layer.remove());
 }
 
 function escapeAttributeValue(value: string) {
@@ -67,67 +78,231 @@ function findSnapshotElement(
   return node ? { snapshot, element, node } : null;
 }
 
+function injectBuddyStyles() {
+  if (document.getElementById("buddy-injected-styles")) return;
+  const style = document.createElement("style");
+  style.id = "buddy-injected-styles";
+  style.textContent = `
+    @keyframes buddy-spotlight-in {
+      from { opacity: 0; transform: scale(0.92); }
+      to   { opacity: 1; transform: scale(1); }
+    }
+    @keyframes buddy-tooltip-in {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes buddy-pulse-ring {
+      0%   { transform: scale(0.5); opacity: 0.9; }
+      100% { transform: scale(2.2); opacity: 0; }
+    }
+    @keyframes buddy-pulse-dot {
+      0%   { transform: scale(0); opacity: 1; }
+      50%  { transform: scale(1); opacity: 0.8; }
+      100% { transform: scale(0.6); opacity: 0; }
+    }
+    @keyframes buddy-border-glow {
+      0%, 100% { border-color: rgba(124, 105, 255, 0.8); box-shadow: 0 0 0 9999px rgba(0,0,0,0.72), 0 0 12px 2px rgba(124, 105, 255, 0.25); }
+      50%      { border-color: rgba(124, 105, 255, 1);   box-shadow: 0 0 0 9999px rgba(0,0,0,0.72), 0 0 20px 4px rgba(124, 105, 255, 0.4); }
+    }
+  `;
+  document.documentElement.append(style);
+}
+
+/**
+ * Scrolls the target into view and waits for the scroll to settle
+ * (i.e. the element's viewport position stops changing).
+ */
+function scrollIntoViewAndWait(target: HTMLElement): Promise<void> {
+  return new Promise((resolve) => {
+    target.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+
+    let lastTop = target.getBoundingClientRect().top;
+    let stableFrames = 0;
+
+    function check() {
+      const currentTop = target.getBoundingClientRect().top;
+      if (Math.abs(currentTop - lastTop) < 1) {
+        stableFrames++;
+      } else {
+        stableFrames = 0;
+      }
+      lastTop = currentTop;
+
+      // Consider scroll settled after 3 consecutive stable frames
+      if (stableFrames >= 3) {
+        resolve();
+      } else {
+        requestAnimationFrame(check);
+      }
+    }
+
+    requestAnimationFrame(check);
+  });
+}
+
 function createHighlightLayer(target: HTMLElement, message: string) {
   clearHighlightLayer();
+  injectBuddyStyles();
 
+  const pad = 6;
   const rect = target.getBoundingClientRect();
+
+  // ── Root layer ──
   const layer = document.createElement("div");
   layer.id = BUDDY_HIGHLIGHT_ID;
-  layer.style.position = "fixed";
-  layer.style.inset = "0";
-  layer.style.pointerEvents = "none";
-  layer.style.zIndex = "2147483645";
+  Object.assign(layer.style, {
+    position: "fixed", inset: "0",
+    pointerEvents: "none", zIndex: "2147483645",
+  });
 
+  // ── Spotlight ──
   const spotlight = document.createElement("div");
-  spotlight.style.position = "fixed";
-  spotlight.style.top = `${Math.max(8, rect.top - 8)}px`;
-  spotlight.style.left = `${Math.max(8, rect.left - 8)}px`;
-  spotlight.style.width = `${Math.max(24, rect.width + 16)}px`;
-  spotlight.style.height = `${Math.max(24, rect.height + 16)}px`;
-  spotlight.style.borderRadius = "16px";
-  spotlight.style.boxShadow = "0 0 0 9999px rgba(10, 18, 28, 0.72)";
-  spotlight.style.border = "2px solid rgba(81, 180, 255, 0.95)";
+  Object.assign(spotlight.style, {
+    position: "fixed",
+    top:    `${rect.top - pad}px`,
+    left:   `${rect.left - pad}px`,
+    width:  `${rect.width + pad * 2}px`,
+    height: `${rect.height + pad * 2}px`,
+    borderRadius: "10px",
+    border: "2px solid rgba(124, 105, 255, 0.85)",
+    boxShadow: "0 0 0 9999px rgba(0, 0, 0, 0.72), 0 0 16px 3px rgba(124, 105, 255, 0.3)",
+    animation: "buddy-spotlight-in 220ms ease-out, buddy-border-glow 2s ease-in-out infinite",
+  });
 
+  // ── Tooltip ──
   const tooltip = document.createElement("div");
   tooltip.textContent = message;
-  tooltip.style.position = "fixed";
-  tooltip.style.top = `${Math.max(12, rect.top - 52)}px`;
-  tooltip.style.left = `${Math.max(12, rect.left)}px`;
-  tooltip.style.maxWidth = "280px";
-  tooltip.style.padding = "10px 14px";
-  tooltip.style.borderRadius = "14px";
-  tooltip.style.background = "rgba(255, 248, 238, 0.97)";
-  tooltip.style.color = "#1f2d3d";
-  tooltip.style.font = "600 13px/1.35 'IBM Plex Sans', ui-sans-serif, system-ui";
-  tooltip.style.boxShadow = "0 12px 28px rgba(0, 0, 0, 0.25)";
-  tooltip.style.border = "1px solid rgba(255, 173, 96, 0.4)";
+  const tooltipGap = 10; // min px between spotlight edge and tooltip
+
+  Object.assign(tooltip.style, {
+    position: "fixed",
+    top: "0px", left: "0px", // positioned after first measure
+    visibility: "hidden",     // hidden until placed
+    maxWidth: "280px",
+    padding: "8px 14px",
+    borderRadius: "10px",
+    background: "rgba(255, 255, 255, 0.97)",
+    backdropFilter: "blur(12px)",
+    WebkitBackdropFilter: "blur(12px)",
+    color: "#1a1a2e",
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif",
+    fontSize: "13px",
+    fontWeight: "500",
+    lineHeight: "1.4",
+    letterSpacing: "-0.01em",
+    boxShadow: "0 8px 32px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.08)",
+    border: "1px solid rgba(124, 105, 255, 0.25)",
+    animation: "buddy-tooltip-in 250ms ease-out 80ms both",
+  });
+
+  // ── Buddy brand pill ──
+  const pill = document.createElement("span");
+  pill.textContent = "Buddy";
+  Object.assign(pill.style, {
+    display: "inline-block",
+    marginRight: "6px",
+    padding: "1px 7px",
+    borderRadius: "6px",
+    background: "rgba(124, 105, 255, 0.12)",
+    color: "rgba(100, 80, 220, 1)",
+    fontSize: "10px",
+    fontWeight: "700",
+    letterSpacing: "0.03em",
+    textTransform: "uppercase" as const,
+    verticalAlign: "middle",
+  });
+  tooltip.prepend(pill);
 
   layer.append(spotlight, tooltip);
   document.documentElement.append(layer);
+
+  /** Place tooltip above or below the spotlight, ensuring no overlap. */
+  function positionTooltip(elemRect: DOMRect) {
+    const th = tooltip.offsetHeight || 36;
+    const spotTop = elemRect.top - pad;
+    const spotBottom = elemRect.bottom + pad;
+    const spaceAbove = spotTop - tooltipGap;
+    const spaceBelow = window.innerHeight - spotBottom - tooltipGap;
+
+    let top: number;
+    if (spaceAbove >= th) {
+      // Fits above
+      top = spotTop - tooltipGap - th;
+    } else if (spaceBelow >= th) {
+      // Fits below
+      top = spotBottom + tooltipGap;
+    } else {
+      // Not enough room either side — push to whichever has more space
+      top = spaceAbove > spaceBelow
+        ? Math.max(8, spotTop - tooltipGap - th)
+        : spotBottom + tooltipGap;
+    }
+
+    tooltip.style.top  = `${top}px`;
+    tooltip.style.left = `${Math.max(12, Math.min(elemRect.left, window.innerWidth - 300))}px`;
+    tooltip.style.visibility = "visible";
+  }
+
+  // Initial placement
+  positionTooltip(rect);
+
+  // ── Position-tracking loop ──
+  function trackPosition() {
+    if (!document.getElementById(BUDDY_HIGHLIGHT_ID)) return;
+
+    const r = target.getBoundingClientRect();
+    spotlight.style.top    = `${r.top - pad}px`;
+    spotlight.style.left   = `${r.left - pad}px`;
+    spotlight.style.width  = `${r.width + pad * 2}px`;
+    spotlight.style.height = `${r.height + pad * 2}px`;
+
+    positionTooltip(r);
+
+    activeHighlightRaf = requestAnimationFrame(trackPosition);
+  }
+
+  cancelAnimationFrame(activeHighlightRaf);
+  activeHighlightRaf = requestAnimationFrame(trackPosition);
 }
 
 function pulseClick(target: HTMLElement) {
+  injectBuddyStyles();
+
   const rect = target.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+
+  // Outer expanding ring
   const ring = document.createElement("div");
-  ring.style.position = "fixed";
-  ring.style.top = `${rect.top + rect.height / 2 - 18}px`;
-  ring.style.left = `${rect.left + rect.width / 2 - 18}px`;
-  ring.style.width = "36px";
-  ring.style.height = "36px";
-  ring.style.borderRadius = "999px";
-  ring.style.border = "3px solid rgba(255,255,255,0.9)";
-  ring.style.background = "rgba(81, 180, 255, 0.25)";
-  ring.style.zIndex = "2147483646";
-  ring.style.pointerEvents = "none";
-  ring.animate(
-    [
-      { transform: "scale(0.6)", opacity: 0.95 },
-      { transform: "scale(1.8)", opacity: 0 },
-    ],
-    { duration: 280, easing: "ease-out" },
-  );
-  document.documentElement.append(ring);
-  window.setTimeout(() => ring.remove(), 320);
+  Object.assign(ring.style, {
+    position: "fixed",
+    top:  `${cy - 20}px`,
+    left: `${cx - 20}px`,
+    width: "40px", height: "40px",
+    borderRadius: "999px",
+    border: "2.5px solid rgba(124, 105, 255, 0.8)",
+    background: "transparent",
+    zIndex: "2147483646",
+    pointerEvents: "none",
+    animation: "buddy-pulse-ring 400ms ease-out forwards",
+  });
+
+  // Inner dot
+  const dot = document.createElement("div");
+  Object.assign(dot.style, {
+    position: "fixed",
+    top:  `${cy - 6}px`,
+    left: `${cx - 6}px`,
+    width: "12px", height: "12px",
+    borderRadius: "999px",
+    background: "rgba(124, 105, 255, 0.7)",
+    zIndex: "2147483646",
+    pointerEvents: "none",
+    animation: "buddy-pulse-dot 350ms ease-out forwards",
+  });
+
+  document.documentElement.append(ring, dot);
+  window.setTimeout(() => { ring.remove(); dot.remove(); }, 450);
 }
 
 function invalidateSnapshot(snapshotId: string) {
@@ -148,7 +323,7 @@ function getPageContext(tabId: number | null): GetPageContextResult {
   };
 }
 
-function highlightElement(input: HighlightElementInput): HighlightElementResult {
+async function highlightElement(input: HighlightElementInput): Promise<HighlightElementResult> {
   const found = findSnapshotElement(input.snapshotId, input.elementId);
 
   if (!found) {
@@ -159,9 +334,9 @@ function highlightElement(input: HighlightElementInput): HighlightElementResult 
     };
   }
 
-  found.node.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+  await scrollIntoViewAndWait(found.node);
   createHighlightLayer(found.node, input.message ?? "Focus here");
-  window.setTimeout(() => clearHighlightLayer(), 2500);
+  window.setTimeout(() => fadeOutHighlightLayer(), 3500);
 
   return {
     ok: true,
@@ -190,9 +365,9 @@ async function clickElement(input: ClickElementInput): Promise<ClickElementResul
     };
   }
 
-  found.node.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
-  createHighlightLayer(found.node, `Buddy will click ${input.elementId}`);
-  await new Promise((resolve) => window.setTimeout(resolve, 500));
+  await scrollIntoViewAndWait(found.node);
+  createHighlightLayer(found.node, `Clicking this element`);
+  await new Promise((resolve) => window.setTimeout(resolve, 1000));
   pulseClick(found.node);
   found.node.click();
   clearHighlightLayer();
@@ -223,9 +398,9 @@ async function fillFormField(
   }
 
   const { node } = found;
-  node.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
-  createHighlightLayer(node, `Buddy will enter text into ${input.elementId}`);
-  await new Promise((resolve) => window.setTimeout(resolve, 250));
+  await scrollIntoViewAndWait(node);
+  createHighlightLayer(node, `Filling this field`);
+  await new Promise((resolve) => window.setTimeout(resolve, 1000));
 
   if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
     node.focus();
@@ -274,25 +449,33 @@ if (!window.__buddyPageBridgeReady__) {
 
     if (message.type === "buddy:page-command") {
       void (async () => {
-        switch (message.toolName) {
-          case "get_page_context":
-            sendResponse(getPageContext(message.tabId as number | null));
-            break;
-          case "highlight_element":
-            sendResponse(highlightElement(message.input as HighlightElementInput));
-            break;
-          case "click_element":
-            sendResponse(await clickElement(message.input as ClickElementInput));
-            break;
-          case "fill_form_field":
-            sendResponse(await fillFormField(message.input as FillFormFieldInput));
-            break;
-          default:
-            sendResponse({
-              ok: false,
-              kind: "unsupported",
-              message: `Unknown Buddy command: ${String(message.toolName)}`,
-            });
+        try {
+          switch (message.toolName) {
+            case "get_page_context":
+              sendResponse(getPageContext(message.tabId as number | null));
+              break;
+            case "highlight_element":
+              sendResponse(await highlightElement(message.input as HighlightElementInput));
+              break;
+            case "click_element":
+              sendResponse(await clickElement(message.input as ClickElementInput));
+              break;
+            case "fill_form_field":
+              sendResponse(await fillFormField(message.input as FillFormFieldInput));
+              break;
+            default:
+              sendResponse({
+                ok: false,
+                kind: "unsupported",
+                message: `Unknown Buddy command: ${String(message.toolName)}`,
+              });
+          }
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            kind: "permission_error" as const,
+            message: `Page bridge error: ${err instanceof Error ? err.message : String(err)}`,
+          });
         }
       })();
       return true;

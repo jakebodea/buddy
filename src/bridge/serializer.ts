@@ -168,10 +168,16 @@ function isInteractable(element: HTMLElement): boolean {
 function describeElement(element: HTMLElement, elementId: string): string | null {
   const tagName = element.tagName.toLowerCase();
   const label = normalizeText(computeAccessibleName(element));
-  const text =
-    tagName === "input" || tagName === "textarea" || tagName === "select"
-      ? normalizeText(label || element.getAttribute("placeholder") || "")
-      : normalizeText(getDirectText(element) || element.innerText || label);
+
+  // For form controls use label/placeholder; for everything else use only
+  // direct text nodes so we don't duplicate text from child elements.
+  let text: string;
+  if (tagName === "input" || tagName === "textarea" || tagName === "select") {
+    text = normalizeText(label || element.getAttribute("placeholder") || "");
+  } else {
+    const direct = normalizeText(getDirectText(element));
+    text = direct || (element.children.length === 0 ? normalizeText(element.innerText || label) : label);
+  }
 
   if (!text && !MEANINGFUL_TAGS.has(tagName) && !isInteractable(element)) {
     return null;

@@ -118,18 +118,52 @@ async function syncLatestSnapshot(tabId: number, toolName: string, payload: unkn
   }
 }
 
+async function ensureContentScript(tabId: number): Promise<boolean> {
+  try {
+    // Ping the content script to see if it's already loaded
+    await chrome.tabs.sendMessage(tabId, { type: "buddy:ping" });
+    return true;
+  } catch {
+    // Not loaded — try to inject it
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["src/bridge/page-bridge.ts"],
+      });
+      // Give it a moment to initialise
+      await new Promise((r) => setTimeout(r, 100));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 async function sendPageCommand(
   tabId: number,
   toolName: BuddyToolName,
   input: unknown,
 ) {
+  const reachable = await ensureContentScript(tabId);
+  if (!reachable) {
+    return createPermissionError(
+      "Buddy could not reach that page. Make sure you have a normal http(s) tab open and try again.",
+    );
+  }
+
   try {
-    return await chrome.tabs.sendMessage(tabId, {
+    const result = await chrome.tabs.sendMessage(tabId, {
       type: "buddy:page-command",
       tabId,
       toolName,
       input,
     });
+    if (result === undefined || result === null) {
+      return createPermissionError(
+        "Page bridge did not respond. The page may have navigated or been closed. Try rebinding to the active tab.",
+      );
+    }
+    return result;
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Chrome could not reach the page.";
     return createPermissionError(

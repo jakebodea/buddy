@@ -1,26 +1,21 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { ToolCard } from "@/components/ai-elements/tool";
+import { render, screen } from "@testing-library/react";
+import { Tool, ToolHeader, ToolContent, ToolInput } from "@/components/ai-elements/tool";
 
-describe("ToolCard", () => {
-  it("renders approval actions for approval-requested tools", () => {
-    const approve = vi.fn();
-    const deny = vi.fn();
-
+describe("Tool", () => {
+  it("renders tool header with status badge", () => {
     render(
-      <ToolCard
-        name="click_element"
-        state="approval-requested"
-        input={{ elementId: "e25" }}
-        onApprove={approve}
-        onDeny={deny}
-      />,
+      <Tool>
+        <ToolHeader
+          type={"tool-click_element" as `tool-${string}`}
+          state="approval-requested"
+        />
+        <ToolContent>
+          <ToolInput input={{ elementId: "e25" }} />
+        </ToolContent>
+      </Tool>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-
-    expect(approve).toHaveBeenCalledTimes(1);
-    expect(deny).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
+    expect(screen.getByText("click_element")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting Approval")).toBeInTheDocument();
   });
 });

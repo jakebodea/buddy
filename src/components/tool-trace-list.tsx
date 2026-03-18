@@ -1,39 +1,44 @@
 import { Badge } from "@/components/ui/badge";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { formatJson } from "@/lib/utils";
+import { ChevronDownIcon } from "lucide-react";
 import type { ToolTrace } from "@/lib/types";
 
 export function ToolTraceList({ traces }: { traces: ToolTrace[] }) {
   if (traces.length === 0) {
     return (
-      <div className="rounded-[28px] border border-dashed border-[rgba(15,23,42,0.12)] p-5 text-sm text-slate-500">
+      <p className="py-6 text-center text-xs text-muted-foreground">
         No tool traces yet.
-      </div>
+      </p>
     );
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       {traces.map((trace) => (
-        <div
-          key={trace.id}
-          className="rounded-[28px] border border-[rgba(15,23,42,0.08)] bg-white/90 p-4 shadow-sm"
-        >
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Badge>{trace.toolName}</Badge>
-              <span className="text-xs text-slate-500">{trace.createdAt}</span>
-            </div>
-            <span className="text-xs text-slate-400">tab {trace.tabId}</span>
-          </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            <pre className="overflow-x-auto rounded-2xl bg-slate-950 p-3 text-xs text-slate-100">
+        <Collapsible key={trace.id}>
+          <CollapsibleTrigger className="flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-xs hover:bg-muted/50">
+            <Badge variant="secondary" className="text-[10px]">
+              {trace.toolName}
+            </Badge>
+            <span className="flex-1 truncate text-muted-foreground">
+              {new Date(trace.createdAt).toLocaleTimeString()}
+            </span>
+            <ChevronDownIcon className="size-3 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-1 space-y-1 px-1">
+            <pre className="overflow-x-auto rounded-md bg-foreground/5 p-2 text-[10px] leading-4 text-foreground">
               {formatJson(trace.input)}
             </pre>
-            <pre className="overflow-x-auto rounded-2xl bg-[rgba(15,23,42,0.04)] p-3 text-xs text-slate-800">
+            <pre className="overflow-x-auto rounded-md bg-foreground/5 p-2 text-[10px] leading-4 text-foreground">
               {formatJson(trace.result)}
             </pre>
-          </div>
-        </div>
+          </CollapsibleContent>
+        </Collapsible>
       ))}
     </div>
   );
