@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Buddy",
+  "description": "An AI browsing buddy that understands and interacts with the page for you.",
+  "version": "0.1.0",
+  "action": {
+    "default_title": "Toggle Buddy"
+  },
+  "background": {
+    "service_worker": "service-worker-loader.js",
+    "type": "module"
+  },
+  "options_page": "src/entrypoints/dev/index.html",
+  "permissions": [
+    "activeTab",
+    "storage",
+    "scripting"
+  ],
+  "web_accessible_resources": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "resources": [
+        "src/entrypoints/overlay/index.html",
+        "assets/*"
+      ],
+      "use_dynamic_url": false
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "resources": [
+        "assets/tabs-CEcpXLqV.js",
+        "assets/storage-8TJIdVt_.js",
+        "assets/page-bridge.tsx-Cr_he8zt.js"
+      ],
+      "use_dynamic_url": false
+    }
+  ]
+}
