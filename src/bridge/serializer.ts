@@ -1,10 +1,16 @@
 import { computeAccessibleName } from "dom-accessibility-api";
+import {
+  BUDDY_ELEMENT_ID_ATTRIBUTE,
+  BUDDY_HIGHLIGHT_ID,
+  BUDDY_SNAPSHOT_ID_ATTRIBUTE,
+} from "@/lib/constants";
 import type { PageElement, PageSnapshot } from "@/lib/types";
 
 type SnapshotState = {
   nextId: number;
   elements: PageElement[];
   lines: string[];
+  snapshotId: string;
 };
 
 const MEANINGFUL_TAGS = new Set([
@@ -69,8 +75,23 @@ export function getElementRect(element: HTMLElement) {
   };
 }
 
+export function clearBuddyElementTags() {
+  document
+    .querySelectorAll<HTMLElement>(
+      `[${BUDDY_ELEMENT_ID_ATTRIBUTE}], [${BUDDY_SNAPSHOT_ID_ATTRIBUTE}]`,
+    )
+    .forEach((element) => {
+      element.removeAttribute(BUDDY_ELEMENT_ID_ATTRIBUTE);
+      element.removeAttribute(BUDDY_SNAPSHOT_ID_ATTRIBUTE);
+    });
+}
+
 export function isRenderedElement(element: HTMLElement): boolean {
   if (element.getAttribute("aria-hidden") === "true" || element.hidden) {
+    return false;
+  }
+
+  if (element.id === BUDDY_HIGHLIGHT_ID) {
     return false;
   }
 
@@ -248,6 +269,15 @@ function createPageElement(element: HTMLElement, id: string): PageElement {
   };
 }
 
+function tagSnapshotElement(
+  element: HTMLElement,
+  elementId: string,
+  snapshotId: string,
+) {
+  element.setAttribute(BUDDY_ELEMENT_ID_ATTRIBUTE, elementId);
+  element.setAttribute(BUDDY_SNAPSHOT_ID_ATTRIBUTE, snapshotId);
+}
+
 function walkElement(element: HTMLElement, state: SnapshotState) {
   const tagName = element.tagName.toLowerCase();
   if (SKIP_TAGS.has(tagName) || !isRenderedElement(element)) {
@@ -264,6 +294,7 @@ function walkElement(element: HTMLElement, state: SnapshotState) {
   if (lineNeeded) {
     elementId = `e${state.nextId}`;
     state.nextId += 1;
+    tagSnapshotElement(element, elementId, state.snapshotId);
     state.elements.push(createPageElement(element, elementId));
     const line = describeElement(element, elementId);
     if (line) {
@@ -279,17 +310,18 @@ function walkElement(element: HTMLElement, state: SnapshotState) {
 }
 
 export function createPageSnapshot(tabId: number | null): PageSnapshot {
+  clearBuddyElementTags();
+  const snapshotId = crypto.randomUUID();
   const state: SnapshotState = {
     nextId: 1,
     elements: [],
     lines: [],
+    snapshotId,
   };
 
   if (document.body) {
     walkElement(document.body, state);
   }
-
-  const snapshotId = crypto.randomUUID();
 
   return {
     snapshotId,

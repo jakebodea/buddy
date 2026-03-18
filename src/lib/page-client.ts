@@ -22,9 +22,16 @@ export async function getActiveTabInfo() {
   });
 }
 
-export async function toggleOverlay(tabId: number) {
+export async function getTabInfo(tabId: number) {
+  return sendRuntimeMessage<ActiveTabInfo>({
+    type: "buddy:get-tab-info",
+    tabId,
+  });
+}
+
+export async function openBuddyWindow(tabId: number) {
   return sendRuntimeMessage({
-    type: "buddy:toggle-overlay",
+    type: "buddy:open-window",
     tabId,
   });
 }

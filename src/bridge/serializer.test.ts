@@ -71,6 +71,25 @@ describe("createPageSnapshot", () => {
     expect(snapshot.markdownLikeView).toContain("input(email): Email address");
   });
 
+  it("stamps described elements with Buddy ids for later tool execution", () => {
+    document.body.innerHTML = `
+      <main>
+        <button>Continue</button>
+      </main>
+    `;
+
+    const elements = Array.from(document.querySelectorAll("body *"));
+    elements.forEach((element, index) => {
+      mockRect(element, { top: index * 32 + 10, left: 20 });
+    });
+
+    const snapshot = createPageSnapshot(3);
+    const button = document.querySelector("button");
+
+    expect(button?.getAttribute("data-buddy-element-id")).toBe("e2");
+    expect(button?.getAttribute("data-buddy-snapshot-id")).toBe(snapshot.snapshotId);
+  });
+
   it("filters hidden content from the snapshot", () => {
     document.body.innerHTML = `
       <div hidden>Secret</div>

@@ -6,6 +6,17 @@
   "action": {
     "default_title": "Toggle Buddy"
   },
+  "content_scripts": [
+    {
+      "js": [
+        "assets/page-bridge.ts-loader-ClFdQlT_.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
   "background": {
     "service_worker": "service-worker-loader.js",
     "type": "module"
@@ -13,8 +24,10 @@
   "options_page": "src/entrypoints/dev/index.html",
   "permissions": [
     "activeTab",
-    "storage",
-    "scripting"
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
   ],
   "web_accessible_resources": [
     {
@@ -22,20 +35,8 @@
         "<all_urls>"
       ],
       "resources": [
-        "src/entrypoints/overlay/index.html",
-        "assets/*"
-      ],
-      "use_dynamic_url": false
-    },
-    {
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ],
-      "resources": [
-        "assets/tabs-CEcpXLqV.js",
-        "assets/storage-8TJIdVt_.js",
-        "assets/page-bridge.tsx-Cr_he8zt.js"
+        "assets/constants-Dkx0hcML.js",
+        "assets/page-bridge.ts-CZxLiJXM.js"
       ],
       "use_dynamic_url": false
     }

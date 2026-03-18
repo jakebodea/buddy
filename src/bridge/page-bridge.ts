@@ -1,7 +1,8 @@
-import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { BuddyOverlayApp } from "@/overlay/BuddyOverlayApp";
-import { BUDDY_HIGHLIGHT_ID, BUDDY_ROOT_ID } from "@/lib/constants";
+import {
+  BUDDY_ELEMENT_ID_ATTRIBUTE,
+  BUDDY_HIGHLIGHT_ID,
+  BUDDY_SNAPSHOT_ID_ATTRIBUTE,
+} from "@/lib/constants";
 import type {
   ClickElementInput,
   ClickElementResult,
@@ -13,74 +14,35 @@ import type {
   PageElement,
   PageSnapshot,
 } from "@/lib/types";
-import overlayStyles from "@/styles/globals.css?inline";
-import { createPageSnapshot } from "./serializer";
+import { clearBuddyElementTags, createPageSnapshot } from "./serializer";
 
-type BridgeState = {
+type PageBridgeState = {
   snapshots: Map<string, PageSnapshot>;
-  overlayRoot: Root | null;
-  tabId: number | null;
 };
 
 declare global {
   interface Window {
-    __buddyBridgeState__?: BridgeState;
-    __buddyBridgeReady?: boolean;
+    __buddyPageBridgeState__?: PageBridgeState;
+    __buddyPageBridgeReady__?: boolean;
   }
 }
 
 const state =
-  window.__buddyBridgeState__ ??
-  (window.__buddyBridgeState__ = {
+  window.__buddyPageBridgeState__ ??
+  (window.__buddyPageBridgeState__ = {
     snapshots: new Map(),
-    overlayRoot: null,
-    tabId: null,
   });
-
-function getOrCreateRoot() {
-  let root = document.getElementById(BUDDY_ROOT_ID);
-  if (!root) {
-    root = document.createElement("div");
-    root.id = BUDDY_ROOT_ID;
-    root.style.position = "fixed";
-    root.style.inset = "0";
-    root.style.zIndex = "2147483646";
-    root.style.pointerEvents = "none";
-    document.documentElement.append(root);
-  }
-
-  return root;
-}
-
-function removeOverlay() {
-  state.overlayRoot?.unmount();
-  state.overlayRoot = null;
-  document.getElementById(BUDDY_ROOT_ID)?.remove();
-}
-
-function mountOverlay(tabId: number) {
-  const root = getOrCreateRoot();
-  const shadowRoot = root.shadowRoot ?? root.attachShadow({ mode: "open" });
-  shadowRoot.replaceChildren();
-
-  const style = document.createElement("style");
-  style.textContent = overlayStyles;
-
-  const mountPoint = document.createElement("div");
-  shadowRoot.append(style, mountPoint);
-
-  state.tabId = tabId;
-  state.overlayRoot = createRoot(mountPoint);
-  state.overlayRoot.render(
-    createElement(BuddyOverlayApp, {
-      tabId,
-      onClose: removeOverlay,
-    }),
-  );
-}
 
 function clearHighlightLayer() {
   document.getElementById(BUDDY_HIGHLIGHT_ID)?.remove();
+}
+
+function escapeAttributeValue(value: string) {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+
+  return value.replace(/["\\]/g, "\\$&");
 }
 
 function findSnapshotElement(
@@ -99,13 +61,8 @@ function findSnapshotElement(
     return null;
   }
 
-  const node = Array.from(document.querySelectorAll<HTMLElement>("body *")).find(
-    (candidate: HTMLElement) =>
-      candidate.tagName.toLowerCase() === element.tagName &&
-      Math.round(candidate.getBoundingClientRect().top) === element.rect.top &&
-      Math.round(candidate.getBoundingClientRect().left) === element.rect.left &&
-      Math.round(candidate.getBoundingClientRect().width) === element.rect.width,
-  );
+  const selector = `[${BUDDY_ELEMENT_ID_ATTRIBUTE}="${escapeAttributeValue(elementId)}"][${BUDDY_SNAPSHOT_ID_ATTRIBUTE}="${escapeAttributeValue(snapshotId)}"]`;
+  const node = document.querySelector<HTMLElement>(selector);
 
   return node ? { snapshot, element, node } : null;
 }
@@ -175,10 +132,12 @@ function pulseClick(target: HTMLElement) {
 
 function invalidateSnapshot(snapshotId: string) {
   state.snapshots.delete(snapshotId);
+  clearBuddyElementTags();
 }
 
-function getPageContext(): GetPageContextResult {
-  const snapshot = createPageSnapshot(state.tabId);
+function getPageContext(tabId: number | null): GetPageContextResult {
+  const snapshot = createPageSnapshot(tabId);
+  state.snapshots.clear();
   state.snapshots.set(snapshot.snapshotId, snapshot);
 
   return {
@@ -304,23 +263,11 @@ async function fillFormField(
   };
 }
 
-if (!window.__buddyBridgeReady) {
-  window.__buddyBridgeReady = true;
+if (!window.__buddyPageBridgeReady__) {
+  window.__buddyPageBridgeReady__ = true;
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === "buddy:ping") {
-      sendResponse({ ok: true });
-      return;
-    }
-
-    if (message.type === "buddy:toggle-ui") {
-      if (state.overlayRoot) {
-        removeOverlay();
-        sendResponse({ ok: true });
-        return;
-      }
-
-      mountOverlay(message.tabId as number);
       sendResponse({ ok: true });
       return;
     }
@@ -329,7 +276,7 @@ if (!window.__buddyBridgeReady) {
       void (async () => {
         switch (message.toolName) {
           case "get_page_context":
-            sendResponse(getPageContext());
+            sendResponse(getPageContext(message.tabId as number | null));
             break;
           case "highlight_element":
             sendResponse(highlightElement(message.input as HighlightElementInput));

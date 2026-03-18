@@ -2,7 +2,8 @@
 
 Buddy is a Chrome Manifest V3 extension written in TypeScript. It adds:
 
-- an on-page floating AI assistant overlay
+- a dedicated Buddy assistant window
+- a static page bridge content script that runs the DOM tools on the current page
 - a manual/dev mode page that can run the same DOM tools without the LLM
 - BYO OpenAI API key settings stored locally in extension storage
 
@@ -15,7 +16,7 @@ Buddy exposes four page tools:
 - `click_element`
 - `fill_form_field`
 
-The AI path uses AI SDK tool calling. Clicks and fills require approval in the overlay before they run.
+The AI path uses AI SDK tool calling. Clicks and fills require approval in the Buddy window before they run.
 
 ## Local Setup
 
@@ -39,13 +40,11 @@ If you previously loaded an older Buddy build, remove that unpacked extension fi
 
 1. Open any normal web page you control or trust.
 2. Click the Buddy extension action once on that tab.
-   This matters because Buddy uses `activeTab`, so this grants page access for the current tab.
-3. Buddy should open as a floating overlay in the page.
-4. In the overlay, open manual mode with the settings icon, or open the extension’s options/dev page directly from Chrome extensions.
+3. Buddy should open as a separate popup-style extension window bound to that tab.
+4. Use the `Manual`, `Chat`, `Debug`, and `Settings` tabs inside that Buddy window.
 5. In manual mode:
    - save your OpenAI API key
    - keep the default model `gpt-5.4-mini`
-   - click `Bind active tab`
    - click `Get Page Context`
 6. Confirm you see:
    - a markdown-like page snapshot
@@ -58,6 +57,7 @@ After `Get Page Context` succeeds:
 
 1. Copy an element ID like `e12`
 2. Test `Highlight Element`
+   - the manual tab has a real `Highlight` button that should trigger the spotlight effect on the bound page
 3. Test `Click Element`
 4. Test `Fill Form Field`
 
@@ -66,11 +66,11 @@ Important:
 - after `click_element` or `fill_form_field`, the old snapshot is invalid
 - run `Get Page Context` again before the next page action
 
-## AI Overlay Testing
+## AI Chat Testing
 
 Once your API key is saved:
 
-1. Re-open Buddy on a page with the extension action
+1. Open Buddy on a page with the extension action
 2. Ask something like:
 
 ```text

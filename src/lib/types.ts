@@ -120,7 +120,11 @@ export type RuntimeEnvelope =
       type: "buddy:get-active-tab";
     }
   | {
-      type: "buddy:toggle-overlay";
+      type: "buddy:get-tab-info";
+      tabId: number;
+    }
+  | {
+      type: "buddy:open-window";
       tabId: number;
     }
   | {

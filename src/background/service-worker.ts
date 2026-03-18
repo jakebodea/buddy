@@ -1,12 +1,32 @@
-import bridgeScript from "@/bridge/page-bridge.tsx?script";
-import { appendToolTrace } from "@/lib/storage";
-import type { RuntimeEnvelope, RuntimeResponse, ToolTrace } from "@/lib/types";
+import { appendToolTrace, updateTabSession } from "@/lib/storage";
+import type {
+  BuddyToolName,
+  PageSnapshot,
+  RuntimeEnvelope,
+  RuntimeResponse,
+  ToolTrace,
+} from "@/lib/types";
+
+const windowKey = (tabId: number) => `buddy:window:${tabId}`;
+const reverseWindowKey = (windowId: number) => `buddy:window-id:${windowId}`;
 
 async function getActiveTab() {
-  const [tab] = await chrome.tabs.query({
-    active: true,
-    lastFocusedWindow: true,
+  const normalWindows = await chrome.windows.getAll({
+    populate: true,
+    windowTypes: ["normal"],
   });
+
+  const focusedWindow = normalWindows.find((windowInfo) => windowInfo.focused);
+  const candidateTabs = (focusedWindow ? [focusedWindow, ...normalWindows] : normalWindows).flatMap(
+    (windowInfo) => windowInfo.tabs ?? [],
+  );
+  const tab = candidateTabs.find(
+    (candidate) =>
+      candidate.id &&
+      candidate.active &&
+      candidate.url &&
+      !candidate.url.startsWith("chrome-extension://"),
+  );
 
   if (!tab?.id) {
     throw new Error("No active tab is available.");
@@ -15,27 +35,38 @@ async function getActiveTab() {
   return tab;
 }
 
-async function ensureBridge(tabId: number) {
-  try {
-    await chrome.tabs.sendMessage(tabId, { type: "buddy:ping" });
-  } catch {
-    await chrome.scripting.executeScript({
-      target: { tabId },
-      files: [bridgeScript],
-    });
+async function openBuddyWindow(tabId: number) {
+  const existing = await chrome.storage.session.get(windowKey(tabId));
+  const existingWindowId = existing[windowKey(tabId)] as number | undefined;
 
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      try {
-        await chrome.tabs.sendMessage(tabId, { type: "buddy:ping" });
-        return;
-      } catch {
-        // Wait for the bridge listener to attach.
-      }
+  if (existingWindowId) {
+    try {
+      await chrome.windows.update(existingWindowId, { focused: true });
+      return existingWindowId;
+    } catch {
+      await chrome.storage.session.remove(windowKey(tabId));
     }
-
-    throw new Error("Buddy page bridge did not become ready after injection.");
   }
+
+  const url = chrome.runtime.getURL(`src/entrypoints/dev/index.html?tabId=${tabId}`);
+  const created = await chrome.windows.create({
+    url,
+    type: "popup",
+    focused: true,
+    width: 500,
+    height: 860,
+  });
+
+  if (!created || !created.id) {
+    throw new Error("Buddy window could not be created.");
+  }
+
+  await chrome.storage.session.set({
+    [windowKey(tabId)]: created.id,
+    [reverseWindowKey(created.id)]: tabId,
+  });
+
+  return created.id;
 }
 
 function createTrace(tabId: number, toolName: string, input: unknown, result: unknown): ToolTrace {
@@ -49,16 +80,70 @@ function createTrace(tabId: number, toolName: string, input: unknown, result: un
   };
 }
 
+function createPermissionError(message: string) {
+  return {
+    ok: false,
+    kind: "permission_error" as const,
+    message,
+  };
+}
+
+async function syncLatestSnapshot(tabId: number, toolName: string, payload: unknown) {
+  if (!payload || typeof payload !== "object" || !("ok" in payload)) {
+    return;
+  }
+
+  if (toolName === "get_page_context" && payload.ok && "output" in payload) {
+    const snapshot = payload.output as PageSnapshot | undefined;
+    if (!snapshot) {
+      return;
+    }
+
+    await updateTabSession(tabId, {
+      latestSnapshot: {
+        snapshotId: snapshot.snapshotId,
+        url: snapshot.url,
+        title: snapshot.title,
+        capturedAt: snapshot.capturedAt,
+      },
+    });
+    return;
+  }
+
+  if (
+    (toolName === "click_element" || toolName === "fill_form_field") &&
+    payload.ok
+  ) {
+    await updateTabSession(tabId, { latestSnapshot: null });
+  }
+}
+
+async function sendPageCommand(
+  tabId: number,
+  toolName: BuddyToolName,
+  input: unknown,
+) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, {
+      type: "buddy:page-command",
+      tabId,
+      toolName,
+      input,
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Chrome could not reach the page.";
+    return createPermissionError(
+      `Buddy could not reach that page. Open a normal http(s) tab and try again. Details: ${detail}`,
+    );
+  }
+}
+
 chrome.action.onClicked.addListener(async (tab) => {
   if (!tab.id) {
     return;
   }
 
-  await ensureBridge(tab.id);
-  await chrome.tabs.sendMessage(tab.id, {
-    type: "buddy:toggle-ui",
-    tabId: tab.id,
-  });
+  await openBuddyWindow(tab.id);
 });
 
 chrome.runtime.onMessage.addListener((message: RuntimeEnvelope, _sender, sendResponse) => {
@@ -79,24 +164,30 @@ chrome.runtime.onMessage.addListener((message: RuntimeEnvelope, _sender, sendRes
         return;
       }
 
-      if (message.type === "buddy:toggle-overlay") {
-        await ensureBridge(message.tabId);
-        await chrome.tabs.sendMessage(message.tabId, {
-          type: "buddy:toggle-ui",
-          tabId: message.tabId,
+      if (message.type === "buddy:get-tab-info") {
+        const tab = await chrome.tabs.get(message.tabId);
+        sendResponse({
+          ok: true,
+          tabId: tab.id,
+          payload: {
+            id: tab.id,
+            title: tab.title ?? "",
+            url: tab.url ?? "",
+          },
         });
+        return;
+      }
+
+      if (message.type === "buddy:open-window") {
+        await openBuddyWindow(message.tabId);
         sendResponse({ ok: true });
         return;
       }
 
       if (message.type === "buddy:page-command") {
-        await ensureBridge(message.tabId);
-        const payload = await chrome.tabs.sendMessage(message.tabId, {
-          type: "buddy:page-command",
-          toolName: message.toolName,
-          input: message.input,
-        });
+        const payload = await sendPageCommand(message.tabId, message.toolName, message.input);
 
+        await syncLatestSnapshot(message.tabId, message.toolName, payload);
         await appendToolTrace(
           message.tabId,
           createTrace(message.tabId, message.toolName, message.input, payload),
@@ -116,4 +207,20 @@ chrome.runtime.onMessage.addListener((message: RuntimeEnvelope, _sender, sendRes
   })();
 
   return true;
+});
+
+chrome.windows.onRemoved.addListener((windowId) => {
+  void (async () => {
+    const stored = await chrome.storage.session.get(reverseWindowKey(windowId));
+    const tabId = stored[reverseWindowKey(windowId)] as number | undefined;
+
+    if (!tabId) {
+      return;
+    }
+
+    await chrome.storage.session.remove([
+      reverseWindowKey(windowId),
+      windowKey(tabId),
+    ]);
+  })();
 });

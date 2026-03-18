@@ -25,6 +25,7 @@ export function ManualToolPanel({
   const [fillValue, setFillValue] = useState("");
   const [helperMessage, setHelperMessage] = useState("Click here to continue");
   const [lastResult, setLastResult] = useState<unknown>(null);
+  const currentSnapshot = session?.latestSnapshot ?? snapshotResult?.output ?? null;
 
   async function syncSession() {
     const nextSession = await getTabSession(tabId);
@@ -33,10 +34,20 @@ export function ManualToolPanel({
   }
 
   async function runTool<T>(runner: () => Promise<T>) {
-    const result = await runner();
-    setLastResult(result);
-    await syncSession();
-    return result;
+    try {
+      const result = await runner();
+      setLastResult(result);
+      await syncSession();
+      return result;
+    } catch (error) {
+      const failure = {
+        ok: false,
+        error: error instanceof Error ? error.message : "Unknown Buddy tool error.",
+      };
+      setLastResult(failure);
+      await syncSession();
+      return failure as T;
+    }
   }
 
   const cardClassName = compact
@@ -69,7 +80,7 @@ export function ManualToolPanel({
           </Button>
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          Latest snapshot: {session?.latestSnapshot?.snapshotId ?? "none"}
+          Latest snapshot: {currentSnapshot?.snapshotId ?? "none"}
         </p>
       </div>
 
@@ -100,9 +111,9 @@ export function ManualToolPanel({
           variant="outline"
           onClick={() =>
             void runTool(async () => {
-              if (!session?.latestSnapshot) return null;
+              if (!currentSnapshot) return null;
               return pageToolClient.highlightElement(tabId, {
-                snapshotId: session.latestSnapshot.snapshotId,
+                snapshotId: currentSnapshot.snapshotId,
                 elementId,
                 message: helperMessage,
               });
@@ -122,9 +133,9 @@ export function ManualToolPanel({
           className="mt-4"
           onClick={() =>
             void runTool(async () => {
-              if (!session?.latestSnapshot) return null;
+              if (!currentSnapshot) return null;
               return pageToolClient.clickElement(tabId, {
-                snapshotId: session.latestSnapshot.snapshotId,
+                snapshotId: currentSnapshot.snapshotId,
                 elementId,
               });
             })
@@ -149,9 +160,9 @@ export function ManualToolPanel({
           className="mt-4"
           onClick={() =>
             void runTool(async () => {
-              if (!session?.latestSnapshot) return null;
+              if (!currentSnapshot) return null;
               return pageToolClient.fillFormField(tabId, {
-                snapshotId: session.latestSnapshot.snapshotId,
+                snapshotId: currentSnapshot.snapshotId,
                 elementId,
                 value: fillValue,
               });

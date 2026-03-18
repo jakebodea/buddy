@@ -1,0 +1,1 @@
+var e=`gpt-5.4-mini`,t=`buddy-highlight-layer`,n=`data-buddy-element-id`,r=`data-buddy-snapshot-id`;export{r as i,t as n,e as r,n as t};

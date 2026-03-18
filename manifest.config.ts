@@ -8,16 +8,18 @@ export default defineManifest({
   action: {
     default_title: "Toggle Buddy",
   },
+  content_scripts: [
+    {
+      matches: ["<all_urls>"],
+      js: ["src/bridge/page-bridge.ts"],
+      run_at: "document_idle",
+    },
+  ],
   background: {
     service_worker: "src/background/service-worker.ts",
     type: "module",
   },
   options_page: "src/entrypoints/dev/index.html",
-  permissions: ["activeTab", "storage", "scripting"],
-  web_accessible_resources: [
-    {
-      resources: ["src/entrypoints/overlay/index.html", "assets/*"],
-      matches: ["<all_urls>"],
-    },
-  ],
+  permissions: ["activeTab", "storage"],
+  host_permissions: ["<all_urls>"],
 });
